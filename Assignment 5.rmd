@@ -1,0 +1,193 @@
+---
+title: "Assignment 5"
+author: "Marvelle H"
+date: "2025-11-16"
+output: html_document
+---
+
+```{r setup, include=FALSE}
+knitr::opts_chunk$set(echo = TRUE)
+```
+
+# Loading dataset
+
+```{r}
+#install needed packages and/or libraries
+
+pkgs <- c("cluster","factoextra","dplyr","ggplot2","clusterCrit","mclust") 
+installed <- pkgs %in% installed.packages()[,"Package"]
+if(any(!installed)) install.packages(pkgs[!installed])
+
+library(cluster)
+library(factoextra)
+library(dplyr)
+library(ggplot2)
+```
+
+# Reading and cleaning dataset
+
+```{r}
+## read data and clean data
+
+cereals <- read.csv("Cereals.csv", stringsAsFactors = FALSE)
+
+# remove rows with missing values
+cereals <- na.omit(cereals)
+
+# Inspect the first rows and column types
+str(cereals)
+head(cereals)
+
+
+```
+
+# Selecting variables
+
+```{r}
+
+
+num_cols <- c("calories","protein","fat","sodium","fiber","carbohydrates","sugars","potassium","vitamins","shelf","rating")
+# adjust above vector to your actual column names. Or auto-detect numeric columns:
+numeric_data <- cereals %>% select(where(is.numeric))
+
+
+# Confirm
+summary(numeric_data)
+
+```
+
+Only using numeric columns to cut out errors and make sure the calculations are meaningful.
+
+# Scaling dataset
+
+```{r}
+
+str(cereals)
+
+## preparing data for clustering
+
+# Standardize
+data_scaled <- scale(numeric_data)  # centers and scales
+
+summary(cereals)
+
+```
+
+Scaling the dataset to avoid outlying variables. Without scaling the dataset, would make larger variables dominate the outcome of the dataset.
+
+# WSS Elbow Plot and Silhouette
+
+```{r}
+fviz_nbclust(numeric_data, kmeans, method = "wss")
+
+
+fviz_nbclust(numeric_data, kmeans, method = "silhouette") +
+  ggtitle("silhouette for k")
+```
+
+The graphs shows that the optimal clusters would be 3 with the silhouette also showing k = 3. This means there will be 3 meaningful clusters that the dataset has been grouped to.
+
+```{r}
+cereals_singles <-agnes(numeric_data,method = "single")
+cereals_complete <-agnes(numeric_data,method = "complete")
+cereals_avg <-agnes(numeric_data,method = "average")
+cereals_ward <-agnes(numeric_data,method = "ward")
+
+print(paste("single linkage AC:",cereals_singles$ac))
+print(paste("complete linkage AC:",cereals_complete$ac))
+print(paste("average linkage AC:",cereals_avg$ac))
+print(paste("ward linkage AC:",cereals_ward$ac))
+
+orig_dist <- invisible(dist(numeric_data, method = "euclidean"))
+```
+
+# Dendrogram & k = 3
+
+```{r}
+
+pltree(cereals_ward, main = "Dendrogram of AGNES", cex = 0.6, hang = -1)
+rect.hclust(as.hclust(cereals_ward), k = 3, border = 1:3)
+clusters_all <- cutree(as.hclust(cereals_ward), k= 3)
+clusters_all
+```
+
+This is the clustering grouping. The top number represents each data point while the number below indicates which cluster that point belongs to.
+
+Cluster 1 - Healthy High Fiber Cereals - Higher fiber, low sugar, medium to low calories.
+
+Cluster 2 - Balanced Cereals - Average calories, sugar, and fiber. No extreme values.
+
+Cluster 3 - Sugary High-Calorie Cereals - High calories, high sugar, low fiber, low vitamins. (Junk cereal)
+
+# Stability analysis (A & B) ARI values
+
+```{r}
+
+library(mclust)
+
+# Partition dataset into halves A and B
+n <- nrow(numeric_data)
+train_idx <- sample(seq_len(n), size = floor(0.5 * n))
+
+A <- numeric_data[train_idx, ]
+B <- numeric_data[-train_idx, ]
+
+# Cluster partition A using Ward linkage with chosen K = 3
+agnes_A <- agnes(A, method = "ward")
+cluster_A <- cutree(as.hclust(agnes_A), k = 3)
+
+# Compute centroids for each cluster in A
+centroids_A <- aggregate(A, by = list(cluster = cluster_A), FUN = mean)
+
+centroids_A_matrix <- as.matrix(centroids_A[, -1])
+rownames(centroids_A_matrix) <- centroids_A$cluster
+
+
+
+# Assign each record in partition B to the nearest centroid (Euclidean distance)
+assign_B_from_A <- apply(B, 1, function(obs) {
+  dists <- apply(centroids_A_matrix, 1, function(ct) dist(rbind(obs, ct)))
+  which.min(dists)
+})
+
+# Cluster partition B independently (K = 3 to match A)
+agnes_B <- agnes(B, method = "ward")
+clusters_B <- cutree(as.hclust(agnes_B), k = 3)
+
+# Compare consistency:
+
+# a) Compare assignments from A→B vs B's own clustering
+ari_assign <- adjustedRandIndex(assign_B_from_A, clusters_B)
+
+# b) Compare assignments from A→B vs full-data clustering (for B records only)
+clusters_full_B <- clusters_all[-train_idx]
+ari_full <- adjustedRandIndex(assign_B_from_A, clusters_full_B)
+
+# Display stability metrics
+cat("Adjusted Rand Index (A→B vs B):", round(ari_assign, 3), "\n")
+cat("Adjusted Rand Index (A→B vs Full):", round(ari_full, 3), "\n")
+
+
+
+```
+
+# Summary
+
+```{r}
+# Cut tree properly
+final_clusters <- cutree(as.hclust(cereals_ward), k = 3)
+
+# Attach cluster labels
+cereals$Cluster <- final_clusters
+
+# Summarize numeric variables by cluster
+cluster_summary <- cereals %>%
+  group_by(Cluster) %>%
+  summarise(across(where(is.numeric), \(x) mean(x, na.rm = TRUE)))
+
+cluster_summary
+
+
+```
+
+This analysis produced 3 major clusters. The clustering of this dataset shows a natural structure that can learned with using labeled points such as names to influence the outcome. The clusters were broken down based of perceived notion of which cereals are heathier that the other by structing the data to use the numeric values.
